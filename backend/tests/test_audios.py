@@ -29,7 +29,8 @@ def test_partidas_simuladas_tienen_audio():
                         break
                     body = {"partida_id": turno["partida_id"], "pictograma": rng.choice(turno["opciones"])["id"]}
                     turno = client.post("/api/partida/responder", json=body).json()
-    assert dichos - indice.keys() == set()
+    # Las frases de error ("... no va aquí/en ...") se dejan a la voz del navegador a propósito.
+    assert {t for t in dichos - indice.keys() if " no va " not in t} == set()
 
 
 def test_pictogramas_guardados():

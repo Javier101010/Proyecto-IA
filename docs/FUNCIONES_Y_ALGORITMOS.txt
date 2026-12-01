@@ -1,0 +1,172 @@
+K'ITI YACHAY - FUNCIONES, ARQUITECTURA Y ALGORITMOS
+===================================================
+
+Juego educativo con pictogramas (ARASAAC) para practicar la descripción de
+lugares. Pensado para niños y niñas de 5 a 15 años con trastorno del espectro
+autista (TEA) nivel 2 o 3. El agente (Uku, un oso) muestra un paisaje, pregunta
+qué elementos contiene y, cuando el niño se equivoca, le da una ayuda.
+
+En línea:
+- Backend:  https://kiti-yachay-api.onrender.com  (documentación en /docs)
+- Frontend: en Vercel (variable BACKEND_URL apunta al backend)
+
+
+1. FUNCIONES DEL PROGRAMA
+-------------------------
+- 10 paisajes: granja, playa, ciudad, sierra, selva, polo, parque, puerto,
+  desierto y lago.
+- Cada partida tiene 4 rondas, siempre en el mismo orden: animal, construcción,
+  transporte y objeto. En cada ronda hay 4 opciones: 1 correcta y 3 distractores.
+- Si el niño se equivoca, la opción equivocada se retira y Uku da una ayuda:
+    * Resaltar: brilla la parte del paisaje donde está la respuesta.
+    * Pista:    una frase y pictogramas de apoyo que describen la respuesta.
+    * Modelar:  Uku muestra la respuesta y pide que la toque.
+- Al final: frase con lo que hay en el paisaje, lista de lo que el niño eligió
+  y "no va aquí", y una estrella si resolvió al menos 3 de 4 rondas sin que se
+  le mostrara la respuesta.
+- Mensajes de Uku en pictogramas + texto + voz pregrabada (Piper). Si falta un
+  audio, se usa la voz del navegador.
+- Presentación inicial de Uku para el adulto y explicación de cómo jugar.
+- Controles del educador (mantener presionado el botón "Educador" 1 segundo):
+    * Perfil de ayuda: "Se frustra con facilidad", "Estándar" o "Autonomía".
+    * Elementos a evitar (p. ej. un animal que le da miedo al niño). Si un
+      elemento a evitar está en un paisaje, ese paisaje se oculta.
+    * Cómo se ven los elementos del paisaje: visibles, siluetas u ocultos.
+    * Tema claro u oscuro.
+- No hay usuarios ni contraseñas y no se guardan datos del niño. Los ajustes
+  quedan en una cookie de sesión.
+- Funciona sin servicios externos: pictogramas y audios están dentro del
+  frontend.
+
+
+2. QUÉ HACE EL FRONTEND (SvelteKit + TypeScript + Tailwind)
+-----------------------------------------------------------
+El frontend muestra y reproduce; no toma decisiones del juego.
+
+Rutas:
+- /                         Presentación de Uku y elección de paisaje (muestra 3
+                            y permite cambiarlos).
+- /ajustes                  Ajustes del educador (perfil y elementos a evitar).
+- /jugar/[escenario]        Inicia la partida y muestra las rondas.
+- POST /api/partida/responder  Puente: reenvía la respuesta del niño al backend.
+
+Componentes principales (src/lib/components/):
+- Escena.svelte        Dibuja el paisaje y resalta la zona en la ayuda "Resaltar".
+- Pictograma.svelte    Muestra un pictograma tocable.
+- Frase.svelte         Muestra una frase como fila de pictogramas.
+- Guia.svelte          Uku y sus mensajes.
+- Presentacion.svelte  Presentación inicial del programa.
+- Cabecera.svelte      Cabecera con el botón del educador.
+- ThemeToggle.svelte   Tema claro/oscuro.
+
+Otros archivos:
+- lib/voz.ts           Reproduce los audios pregrabados (o voz del navegador).
+- lib/guia.ts          Textos de Uku y de la presentación.
+- lib/server/backend.ts  Llama a la API (solo desde el servidor de SvelteKit).
+- lib/server/ajustes.ts  Lee y guarda los ajustes en la cookie.
+
+
+3. QUÉ HACE EL BACKEND (FastAPI + Python 3.12)
+----------------------------------------------
+El backend decide y lleva el estado de la partida. Toda la IA está aquí.
+
+Endpoints:
+- GET  /api/health             Comprueba que el servidor está activo.
+- GET  /api/escenarios         Lista los 10 paisajes con sus pictogramas.
+- GET  /api/perfiles           Lista los perfiles de ayuda.
+- POST /api/partida/iniciar    {escenario_id, perfil?, evitar?} -> primer turno.
+- POST /api/partida/responder  {partida_id, pictograma} -> siguiente turno,
+                               ayuda o resumen final.
+
+Capas (app/): controllers (endpoints) -> services (lógica de la partida) ->
+repositories (partidas guardadas en memoria; se borran las terminadas y las de
+más de 2 horas, por eso el servidor corre con 1 solo worker).
+
+Motor del juego (ia_models/):
+- escenarios.py   Carga datos/escenarios.json (40 elementos, 10 paisajes,
+                  pictogramas de comunicación y de pistas) y elige distractores.
+- entorno.py      Estado de la partida y reglas de cada ronda.
+- csp.py          AC-3 y backtracking.
+- agentes.py      AgenteProgramado (guion fijo) y AgenteGenetico (tabla del AG).
+- jugador.py      Jugador simulado y perfiles (aptitud del AG).
+- generador.py    Arma los mensajes de Uku en pictogramas y texto.
+- simulador.py    Partidas automáticas para pruebas.
+- experimento_a.py  Una partida guiada por consola.
+- experimento_b.py  Compara el guion fijo contra el algoritmo genético.
+- herramientas/   Entrenar políticas (AG), descargar pictogramas de ARASAAC,
+                  generar audios con Piper.
+
+Tests: 25 pruebas (motor, API y audios) con pytest.
+
+
+4. ALGORITMOS DE IA USADOS Y PARA QUÉ
+-------------------------------------
+
+4.1 CSP (problema de satisfacción de restricciones): AC-3 + backtracking
+    Para qué: elegir los 3 distractores de cada ronda, en el servidor y en
+    tiempo real.
+    Archivos: ia_models/csp.py y Banco.distractores() en ia_models/escenarios.py.
+
+    - Variables:  D1, D2, D3 (los tres distractores).
+    - Dominio:    elementos de la misma categoría que la ronda.
+    - Restricciones unarias (filtran el dominio):
+        * no es la respuesta correcta;
+        * no es algo que podría estar de verdad en ese paisaje ("compatibles");
+        * no está en la lista de elementos a evitar del educador.
+    - Restricciones binarias (entre cada par de distractores):
+        * son distintos entre sí;
+        * son de ambientes distintos (agua, frío, calor, campo/ciudad), para
+          que las opciones sean claramente diferentes.
+    - Funcionamiento: AC-3 elimina de los dominios los valores sin soporte;
+      luego backtracking asigna D1, D2 y D3. Los dominios se barajan para que
+      las rondas varíen. Si no hay solución, se relaja la regla de ambientes;
+      si aún no hay, se avisa al educador que quite algún elemento a evitar.
+    - Por qué: evita opciones confusas o injustas (un distractor que sí podría
+      estar en el paisaje) y respeta lo que el educador pidió.
+
+4.2 Algoritmo genético (fuera del servidor)
+    Para qué: decidir qué ayuda dar después de cada error, según la categoría
+    y el perfil del niño.
+    Archivos: ia_models/herramientas/entrenar_politicas.py (entrena),
+    ia_models/jugador.py (aptitud), datos/politicas.json (resultado),
+    AgenteGenetico en ia_models/agentes.py (lo usa en el juego).
+
+    - Cromosoma: 12 genes = ayuda tras el error 1, 2 y 3 x 4 categorías.
+      Cada gen vale Resaltar, Pista o Modelar.
+    - Aptitud: puntaje esperado de la partida con un jugador simulado:
+        +10 si acierta sin que se le muestre la respuesta, +3 si se modeló,
+        -2 por error, -6 si abandona por frustración (probabilidad
+        frustración x n.º de errores; modelar evita el abandono).
+    - Parámetros: población 24, 60 generaciones, selección por torneo de 3,
+      cruce en un punto (0.9), mutación 0.06 por gen, elitismo 2.
+    - Se entrena una tabla por perfil (cambia la frustración: 0.30 / 0.22 / 0.15).
+    - Se ejecuta una vez y el resultado queda en un JSON: el servidor no
+      entrena, solo lee la tabla. La tabla no cambia durante la partida, para
+      que el juego sea predecible (importante en TEA).
+
+    Resultado (puntaje esperado, guion fijo -> AG):
+      Se frustra con facilidad  14.27 -> 17.58
+      Estándar                  17.33 -> 19.00
+      Autonomía                 20.23 -> 21.55
+
+    Tablas obtenidas (ayuda tras error 1 -> 2 -> 3):
+      Se frustra con facilidad: animal pista->modelar, construcción
+        resaltar->modelar, transporte y objeto modelar desde el primer error.
+      Estándar: animal pista->modelar, construcción y transporte
+        resaltar->modelar, objeto modelar desde el primer error.
+      Autonomía: nunca modela; alterna resaltar y pista.
+
+4.3 Agente de línea base (sin aprendizaje)
+    AgenteProgramado: siempre Resaltar -> Pista -> Modelar. Se usa para
+    comparar contra el algoritmo genético (experimento_b.py).
+
+
+5. LÍMITES CONOCIDOS
+--------------------
+- Las probabilidades del jugador simulado (jugador.py) son supuestos del
+  equipo: falta calibrarlas con la especialista.
+- Los "ambientes" y "compatibles" de escenarios.json son provisionales.
+- Como la aptitud se separa por categoría (27 combinaciones cada una), el
+  óptimo también se puede hallar por fuerza bruta; el AG llega a ese óptimo.
+- Las partidas viven en memoria: si el servidor se reinicia (Render gratuito se
+  duerme tras ~15 min sin uso) se pierden las partidas en curso.
